@@ -9,11 +9,11 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) for a US ZIP code, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain for a US ZIP code, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--grid:#2a4b60}
+:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--rain:#4f86ff;--grid:#2a4b60}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;
   padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
@@ -68,6 +68,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
       <span><i style="background:var(--walk)"></i>Walking temp (temp + dew point)</span>
       <span><i style="background:var(--temp)"></i>Temperature</span>
       <span><i style="background:var(--dew)"></i>Dew point</span>
+      <span><i style="background:var(--rain);height:10px;width:8px"></i>Chance of rain (0–100%)</span>
     </div>
   </div>
   <div class="days" id="days"></div>
@@ -83,7 +84,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
 const HOME = { zip: '75703', lat: 32.27, lon: -95.31, name: 'Tyler, TX' };
 let place = HOME;
 const forecastURL = p => `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}` +
-  `&hourly=temperature_2m,dew_point_2m&current=temperature_2m,dew_point_2m` +
+  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation&precipitation_unit=inch&current=temperature_2m,dew_point_2m` +
   `&temperature_unit=fahrenheit&timezone=auto&forecast_days=4`;
 
 // Look up a US ZIP code: zippopotam.us first, Open-Meteo geocoding as a backup.
@@ -139,12 +140,12 @@ async function load() {
     for (let i = i0; i < h.time.length && pts.length <= HOURS; i++) {
       const t = h.temperature_2m[i], d = h.dew_point_2m[i];
       if (t == null || d == null) continue;
-      pts.push({ when: parse(h.time[i]), t, d, w: t + d });
+      pts.push({ when: parse(h.time[i]), t, d, w: t + d, rp: (h.precipitation_probability || [])[i] ?? 0, ra: (h.precipitation || [])[i] ?? 0 });
     }
     const c = j.current || {};
     const ct = c.temperature_2m ?? pts[0].t, cd = c.dew_point_2m ?? pts[0].d;
     document.getElementById('big').innerHTML = Math.round(ct + cd) + '<small>now</small>';
-    document.getElementById('parts').innerHTML = `<b>${Math.round(ct)}°</b> temperature + <b>${Math.round(cd)}°</b> dew point`;
+    document.getElementById('parts').innerHTML = `<b>${Math.round(ct)}°</b> temperature + <b>${Math.round(cd)}°</b> dew point · <b>${Math.round(pts[0].rp)}%</b> chance of rain this hour`;
     renderDays();
     draw();
     document.getElementById('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -153,6 +154,13 @@ async function load() {
     box.innerHTML = '<div class="err"></div>';
     box.firstChild.textContent = "Couldn't get the forecast (" + e.message + '). Check your connection and tap Refresh.';
   }
+}
+
+function rainText(list) {
+  const top = list.reduce((a, b) => b.rp > a.rp ? b : a);
+  const total = list.reduce((a, b) => a + b.ra, 0);
+  if (top.rp < 5 && total < 0.005) return 'No rain expected';
+  return `Rain chance up to ${Math.round(top.rp)}% (${hourLabel(top.when)})` + (total >= 0.01 ? ` · ${total.toFixed(2)} in` : '');
 }
 
 function renderDays() {
@@ -166,7 +174,8 @@ function renderDays() {
     const hi = list.reduce((a, b) => b.w > a.w ? b : a), lo = list.reduce((a, b) => b.w < a.w ? b : a);
     return `<div class="day"><h2>${dayName(list[0].when)}</h2>
       <div class="hi">${Math.round(hi.w)} <span class="lo">high at ${hourLabel(hi.when)}</span></div>
-      <div class="lo">Low ${Math.round(lo.w)} at ${hourLabel(lo.when)}</div></div>`;
+      <div class="lo">Low ${Math.round(lo.w)} at ${hourLabel(lo.when)}</div>
+      <div class="lo" style="color:var(--rain);filter:brightness(1.3)">${rainText(list)}</div></div>`;
   }).join('');
 }
 
@@ -191,13 +200,17 @@ function draw(hover) {
     else if (h % 6 === 0 && W > 420) g += `<text x="${X}" y="${H - 20}" text-anchor="middle" fill="var(--mute)" font-size="10">${hourLabel(p.when)}</text>`;
   }
   const line = (k, col, wdt) => `<polyline fill="none" stroke="${col}" stroke-width="${wdt}" stroke-linejoin="round" points="${pts.map(p => x(p.when.getTime()).toFixed(1) + ',' + y(p[k]).toFixed(1)).join(' ')}"/>`;
+  // rain chance bars across the bottom 40% of the plot (own 0–100% scale)
+  const base = H - B, zone = (H - T - B) * 0.4, bwid = Math.max(1, (W - L - R) / pts.length - 1);
+  g += pts.map(p => p.rp > 0 ? `<rect x="${(x(p.when.getTime()) - bwid / 2).toFixed(1)}" y="${(base - p.rp / 100 * zone).toFixed(1)}" width="${bwid.toFixed(1)}" height="${(p.rp / 100 * zone).toFixed(1)}" fill="var(--rain)" opacity=".55"/>` : '').join('');
+  g += `<text x="${W - R}" y="${base - zone - 4}" text-anchor="end" fill="var(--rain)" font-size="10" style="filter:brightness(1.4)">100% rain</text><line x1="${L}" x2="${W - R}" y1="${base - zone}" y2="${base - zone}" stroke="var(--rain)" stroke-dasharray="2 4" opacity=".5"/>`;
   g += line('d', 'var(--dew)', 1.5) + line('t', 'var(--temp)', 1.5) + line('w', 'var(--walk)', 3.5);
   // high point marker
   const top = pts.reduce((a, b) => b.w > a.w ? b : a);
   g += `<circle cx="${x(top.when.getTime())}" cy="${y(top.w)}" r="4" fill="var(--walk)"/>`;
   if (hover) {
     const X = x(hover.when.getTime()), Y = y(hover.w);
-    const label = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)})`;
+    const label = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)}) · rain ${Math.round(hover.rp)}%` + (hover.ra >= 0.01 ? ` ${hover.ra.toFixed(2)}in` : '');
     const bw = label.length * 6.6 + 16, bx = Math.min(Math.max(X - bw / 2, L), W - R - bw);
     g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${H - B}" stroke="var(--ink)" opacity=".5"/><circle cx="${X}" cy="${Y}" r="5" fill="var(--walk)" stroke="var(--bg)" stroke-width="2"/>
       <g class="tip"><rect x="${bx}" y="${T}" width="${bw}" height="22" rx="6" fill="var(--ink)"/><text x="${bx + 8}" y="${T + 15}" fill="var(--bg)">${label}</text></g>`;

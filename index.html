@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Walk Temp">
+<meta name="theme-color" content="#0f2a3a">
+<title>Walking temperature</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--grid:#2a4b60}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;
+  padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+main{max-width:900px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{font:600 20px/1.2 "Inter Tight",Inter,sans-serif;margin:0}
+.where{color:var(--mute);font-size:14px}
+.now{display:flex;align-items:flex-end;gap:20px;flex-wrap:wrap;margin:18px 0 8px}
+.big{font:300 clamp(72px,22vw,120px)/0.9 "Inter Tight",Inter,sans-serif;color:var(--walk)}
+.big small{font-size:.35em;color:var(--mute);margin-left:4px}
+.parts{color:var(--mute);font-size:15px;padding-bottom:8px}
+.parts b{color:var(--ink);font-weight:600}
+.chart{background:var(--card);border-radius:16px;padding:12px 8px 6px;margin-top:12px}
+svg{display:block;width:100%;height:300px;touch-action:pan-y}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);padding:4px 8px 6px}
+.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
+.day{background:var(--card);border-radius:14px;padding:12px 14px}
+.day h2{font:600 14px/1.2 Inter,sans-serif;margin:0 0 6px;color:var(--mute)}
+.day .hi{font:600 26px/1.1 "Inter Tight",sans-serif;color:var(--walk)}
+.day .lo{font-size:14px;color:var(--mute)}
+.foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px;color:var(--mute);font-size:13px}
+button{font:600 15px Inter,sans-serif;background:var(--walk);color:#1b1200;border:0;border-radius:10px;min-height:44px;padding:0 18px}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.err{background:#5a1f1f;border-radius:12px;padding:12px 14px;margin-top:14px}
+.tip text{font:600 12px Inter,sans-serif}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Walking temperature</h1>
+    <span class="where">ZIP 75703 · Tyler, TX</span>
+  </header>
+  <div class="now">
+    <div class="big" id="big">--<small>now</small></div>
+    <div class="parts" id="parts">Loading forecast…</div>
+  </div>
+  <div class="chart">
+    <svg id="svg" aria-label="Walking temperature chart, now through the next 3 days"></svg>
+    <div class="legend">
+      <span><i style="background:var(--walk)"></i>Walking temp (temp + dew point)</span>
+      <span><i style="background:var(--temp)"></i>Temperature</span>
+      <span><i style="background:var(--dew)"></i>Dew point</span>
+    </div>
+  </div>
+  <div class="days" id="days"></div>
+  <div id="err"></div>
+  <div class="foot">
+    <span id="stamp"></span>
+    <button id="refresh" type="button">Refresh</button>
+  </div>
+  <p class="foot">Forecast data: Open-Meteo.com. Tap or drag across the chart to read any hour.</p>
+</main>
+<script>
+{
+const LAT = 32.27, LON = -95.31; // ZIP 75703, Tyler TX
+const URL = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}` +
+  `&hourly=temperature_2m,dew_point_2m&current=temperature_2m,dew_point_2m` +
+  `&temperature_unit=fahrenheit&timezone=America%2FChicago&forecast_days=4`;
+const HOURS = 72;
+const svg = document.getElementById('svg');
+let pts = [];
+
+const pad = n => String(n).padStart(2, '0');
+const parse = s => { const [d, t] = s.split('T'); const [y, m, dd] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return new Date(y, m - 1, dd, h, mi); };
+const hourLabel = d => { const h = d.getHours(); return (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
+const dayName = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+
+// Current local hour in Central time as "YYYY-MM-DDTHH:00"
+function centralHourKey() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date()).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:00`;
+}
+
+async function load() {
+  document.getElementById('err').innerHTML = '';
+  try {
+    const r = await fetch(URL);
+    if (!r.ok) throw new Error('Weather service answered ' + r.status);
+    const j = await r.json();
+    const h = j.hourly, start = centralHourKey();
+    let i0 = h.time.findIndex(t => t >= start); if (i0 < 0) i0 = 0;
+    pts = [];
+    for (let i = i0; i < h.time.length && pts.length <= HOURS; i++) {
+      const t = h.temperature_2m[i], d = h.dew_point_2m[i];
+      if (t == null || d == null) continue;
+      pts.push({ when: parse(h.time[i]), t, d, w: t + d });
+    }
+    const c = j.current || {};
+    const ct = c.temperature_2m ?? pts[0].t, cd = c.dew_point_2m ?? pts[0].d;
+    document.getElementById('big').innerHTML = Math.round(ct + cd) + '<small>now</small>';
+    document.getElementById('parts').innerHTML = `<b>${Math.round(ct)}°</b> temperature + <b>${Math.round(cd)}°</b> dew point`;
+    renderDays();
+    draw();
+    document.getElementById('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    try { localStorage.setItem('wt-cache', JSON.stringify({ j, at: Date.now() })); } catch (e) {}
+  } catch (e) {
+    const box = document.getElementById('err');
+    box.innerHTML = '<div class="err"></div>';
+    box.firstChild.textContent = "Couldn't get the forecast (" + e.message + '). Check your connection and tap Refresh.';
+  }
+}
+
+function renderDays() {
+  const by = new Map();
+  for (const p of pts) {
+    const k = p.when.toDateString();
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(p);
+  }
+  document.getElementById('days').innerHTML = [...by.values()].map(list => {
+    const hi = list.reduce((a, b) => b.w > a.w ? b : a), lo = list.reduce((a, b) => b.w < a.w ? b : a);
+    return `<div class="day"><h2>${dayName(list[0].when)}</h2>
+      <div class="hi">${Math.round(hi.w)} <span class="lo">high at ${hourLabel(hi.when)}</span></div>
+      <div class="lo">Low ${Math.round(lo.w)} at ${hourLabel(lo.when)}</div></div>`;
+  }).join('');
+}
+
+function draw(hover) {
+  if (!pts.length) return;
+  const W = svg.clientWidth || 600, H = 300, L = 38, R = 10, T = 14, B = 34;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const all = pts.flatMap(p => [p.w, p.t, p.d]);
+  let lo = Math.floor(Math.min(...all) / 10) * 10, hi = Math.ceil(Math.max(...all) / 10) * 10;
+  if (hi === lo) hi += 10;
+  const t0 = pts[0].when.getTime(), t1 = pts[pts.length - 1].when.getTime();
+  const x = t => L + (t - t0) / (t1 - t0 || 1) * (W - L - R);
+  const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const step = (hi - lo) > 120 ? 40 : (hi - lo) > 60 ? 20 : 10;
+  let g = '';
+  for (let v = lo; v <= hi; v += step)
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" fill="var(--mute)" font-size="11">${v}°</text>`;
+  // midnight separators + day labels, and 6-hour ticks
+  for (const p of pts) {
+    const h = p.when.getHours(), X = x(p.when.getTime());
+    if (h === 0) g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${H - B}" stroke="var(--mute)" stroke-dasharray="3 4" opacity=".6"/><text x="${X + 4}" y="${H - 6}" fill="var(--ink)" font-size="11" font-weight="600">${p.when.toLocaleDateString('en-US', { weekday: 'short' })}</text>`;
+    else if (h % 6 === 0 && W > 420) g += `<text x="${X}" y="${H - 20}" text-anchor="middle" fill="var(--mute)" font-size="10">${hourLabel(p.when)}</text>`;
+  }
+  const line = (k, col, wdt) => `<polyline fill="none" stroke="${col}" stroke-width="${wdt}" stroke-linejoin="round" points="${pts.map(p => x(p.when.getTime()).toFixed(1) + ',' + y(p[k]).toFixed(1)).join(' ')}"/>`;
+  g += line('d', 'var(--dew)', 1.5) + line('t', 'var(--temp)', 1.5) + line('w', 'var(--walk)', 3.5);
+  // high point marker
+  const top = pts.reduce((a, b) => b.w > a.w ? b : a);
+  g += `<circle cx="${x(top.when.getTime())}" cy="${y(top.w)}" r="4" fill="var(--walk)"/>`;
+  if (hover) {
+    const X = x(hover.when.getTime()), Y = y(hover.w);
+    const label = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)})`;
+    const bw = label.length * 6.6 + 16, bx = Math.min(Math.max(X - bw / 2, L), W - R - bw);
+    g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${H - B}" stroke="var(--ink)" opacity=".5"/><circle cx="${X}" cy="${Y}" r="5" fill="var(--walk)" stroke="var(--bg)" stroke-width="2"/>
+      <g class="tip"><rect x="${bx}" y="${T}" width="${bw}" height="22" rx="6" fill="var(--ink)"/><text x="${bx + 8}" y="${T + 15}" fill="var(--bg)">${label}</text></g>`;
+  }
+  svg.innerHTML = g;
+  svg._x = x; svg._L = L;
+}
+
+function pick(ev) {
+  if (!pts.length) return;
+  const r = svg.getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+  let best = pts[0], bd = Infinity;
+  for (const p of pts) { const d = Math.abs(svg._x(p.when.getTime()) - cx); if (d < bd) { bd = d; best = p; } }
+  draw(best);
+}
+svg.addEventListener('pointerdown', pick);
+svg.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'mouse') pick(e); });
+svg.addEventListener('pointerleave', () => draw());
+const ro = new ResizeObserver(() => draw()); ro.observe(svg);
+document.getElementById('refresh').addEventListener('click', load);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+load();
+}
+</script>
+</body>
+</html>

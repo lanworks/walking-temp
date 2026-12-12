@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain, with daylight hours shaded, for a US ZIP code, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, wind and rain, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -36,6 +36,19 @@ svg{display:block;width:100%;height:300px;touch-action:pan-y}
 .day .hi{font:600 26px/1.1 "Inter Tight",sans-serif;color:var(--walk)}
 .day .lo{font-size:14px;color:var(--mute)}
 .foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px;color:var(--mute);font-size:13px}
+#gym{background:var(--card);border-radius:16px;padding:14px;margin-top:14px}
+#gym header{margin-bottom:10px;align-items:center;flex-wrap:nowrap}
+#gym h2{font:600 18px/1.2 "Inter Tight",Inter,sans-serif;margin:0}
+.gdays{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.gday{background:var(--bg);border-radius:12px;padding:10px 12px}
+.gday h3{font:600 15px Inter,sans-serif;margin:0 0 4px}
+.gday table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
+.gday th:nth-child(4),.gday td:nth-child(4){width:30%}.gday th:nth-child(5),.gday td:nth-child(5){width:26%}
+.gday th{font-weight:400;color:var(--mute);text-align:left;font-size:12px;padding:2px 4px}
+.gday td{padding:5px 4px;border-top:1px solid var(--grid);white-space:nowrap}
+.gday td.w{color:var(--walk);font-weight:600}
+.gday td.r{color:var(--rain);filter:brightness(1.3)}
+.note{color:var(--mute);font-size:13px;margin:8px 0 0}
 button{font:600 15px Inter,sans-serif;background:var(--walk);color:#1b1200;border:0;border-radius:10px;min-height:44px;padding:0 18px}
 button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .err{background:#5a1f1f;border-radius:12px;padding:12px 14px;margin-top:14px}
@@ -57,7 +70,13 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
     <input id="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="ZIP code" aria-label="ZIP code">
     <button type="submit">Go</button>
     <button type="button" class="alt" id="home" hidden>Back to 75703</button>
+    <button type="button" id="gymbtn" aria-expanded="false" aria-controls="gym">Gym walk</button>
   </form>
+  <section id="gym" hidden aria-label="Gym walk forecast">
+    <header><h2>Gym walk · weekdays 8–10 AM</h2><button type="button" class="alt" id="gymclose">Close</button></header>
+    <div class="gdays" id="gdays"></div>
+    <p class="note">Walk = temperature + dew point. Wind in mph, with gusts. Rain = chance that hour, plus amount if any.</p>
+  </section>
   <div class="now">
     <div class="big" id="big">--<small>now</small></div>
     <div class="parts" id="parts">Loading forecast…</div>
@@ -85,8 +104,8 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
 const HOME = { zip: '75703', lat: 32.27, lon: -95.31, name: 'Tyler, TX' };
 let place = HOME;
 const forecastURL = p => `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}` +
-  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation&precipitation_unit=inch&daily=sunrise,sunset&current=temperature_2m,dew_point_2m` +
-  `&temperature_unit=fahrenheit&timezone=auto&forecast_days=4`;
+  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=mph&precipitation_unit=inch&daily=sunrise,sunset&current=temperature_2m,dew_point_2m` +
+  `&temperature_unit=fahrenheit&timezone=auto&forecast_days=8`;
 
 // Look up a US ZIP code: zippopotam.us first, Open-Meteo geocoding as a backup.
 async function lookupZip(zip) {
@@ -121,7 +140,7 @@ function showPlace() {
 }
 const HOURS = 72;
 const svg = document.getElementById('svg');
-let pts = [], suns = [];
+let pts = [], suns = [], allPts = [], nowKey = "";
 
 const pad = n => String(n).padStart(2, '0');
 const parse = s => { const [d, t] = s.split('T'); const [y, m, dd] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return new Date(y, m - 1, dd, h, mi); };
@@ -137,12 +156,16 @@ async function load() {
     const j = await r.json();
     const h = j.hourly, start = (j.current && j.current.time ? j.current.time.slice(0, 13) : h.time[0].slice(0, 13)) + ':00';
     let i0 = h.time.findIndex(t => t >= start); if (i0 < 0) i0 = 0;
-    pts = [];
-    for (let i = i0; i < h.time.length && pts.length <= HOURS; i++) {
+    nowKey = start;
+    const col = k => h[k] || [];
+    allPts = [];
+    for (let i = 0; i < h.time.length; i++) {
       const t = h.temperature_2m[i], d = h.dew_point_2m[i];
       if (t == null || d == null) continue;
-      pts.push({ when: parse(h.time[i]), t, d, w: t + d, rp: (h.precipitation_probability || [])[i] ?? 0, ra: (h.precipitation || [])[i] ?? 0 });
+      allPts.push({ key: h.time[i], when: parse(h.time[i]), t, d, w: t + d, rp: col('precipitation_probability')[i] ?? 0, ra: col('precipitation')[i] ?? 0,
+        ws: col('wind_speed_10m')[i], wg: col('wind_gusts_10m')[i], wd: col('wind_direction_10m')[i] });
     }
+    pts = allPts.filter(p => p.key >= start).slice(0, HOURS + 1);
     const dl = j.daily || {};
     suns = (dl.sunrise || []).map((r, k) => r && dl.sunset[k] ? { up: parse(r), down: parse(dl.sunset[k]) } : null).filter(Boolean);
     const c = j.current || {};
@@ -151,12 +174,34 @@ async function load() {
     document.getElementById('parts').innerHTML = `<b>${Math.round(ct)}°</b> temperature + <b>${Math.round(cd)}°</b> dew point · <b>${Math.round(pts[0].rp)}%</b> chance of rain this hour`;
     renderDays();
     draw();
+    renderGym();
     document.getElementById('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   } catch (e) {
     const box = document.getElementById('err');
     box.innerHTML = '<div class="err"></div>';
     box.firstChild.textContent = "Couldn't get the forecast (" + e.message + '). Check your connection and tap Refresh.';
   }
+}
+
+const compass = deg => deg == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math.round(deg / 45) % 8];
+
+function renderGym() {
+  const by = new Map();
+  for (const p of allPts) {
+    const dow = p.when.getDay(), hr = p.when.getHours();
+    if (dow < 1 || dow > 5 || hr < 8 || hr > 10 || p.key < nowKey) continue;
+    const k = p.when.toDateString();
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(p);
+  }
+  const days = [...by.values()].slice(0, 5);
+  document.getElementById('gdays').innerHTML = days.length ? days.map(list => `<div class="gday">
+    <h3>${list[0].when.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h3>
+    <table><thead><tr><th>Time</th><th>Temp</th><th>Walk</th><th>Wind</th><th>Rain</th></tr></thead><tbody>
+    ${list.map(p => `<tr><td>${hourLabel(p.when).replace('a', ' AM').replace('p', ' PM')}</td><td>${Math.round(p.t)}°</td><td class="w">${Math.round(p.w)}</td>
+      <td>${p.ws == null ? '–' : Math.round(p.ws) + ' ' + compass(p.wd) + (p.wg != null && p.wg - p.ws >= 5 ? ` <span style="color:var(--mute)">g${Math.round(p.wg)}</span>` : '')}</td>
+      <td class="r">${Math.round(p.rp)}%${p.ra >= 0.01 ? ' · ' + p.ra.toFixed(2) + '"' : ''}</td></tr>`).join('')}
+    </tbody></table></div>`).join('') : '<p class="note">No weekday mornings in the forecast right now.</p>';
 }
 
 function rainText(list) {
@@ -257,6 +302,10 @@ document.getElementById('zipform').addEventListener('submit', async e => {
   try { place = await lookupZip(zip); inp.value = ''; load(); }
   catch (err) { showPlace(); box.innerHTML = '<div class="err"></div>'; box.firstChild.textContent = 'Sorry, ' + err.message + '. Check the number and try again.'; }
 });
+const gym = document.getElementById('gym'), gymbtn = document.getElementById('gymbtn');
+const setGym = open => { gym.hidden = !open; gymbtn.setAttribute('aria-expanded', open); gymbtn.textContent = open ? 'Hide gym walk' : 'Gym walk'; if (open) gym.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+gymbtn.addEventListener('click', () => setGym(gym.hidden));
+document.getElementById('gymclose').addEventListener('click', () => setGym(false));
 document.getElementById('home').addEventListener('click', () => { place = HOME; load(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 load();

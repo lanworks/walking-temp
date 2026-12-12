@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
+<meta name="description" content="Walking temperature (temperature plus dew point) for a US ZIP code, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -39,14 +40,24 @@ button{font:600 15px Inter,sans-serif;background:var(--walk);color:#1b1200;borde
 button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .err{background:#5a1f1f;border-radius:12px;padding:12px 14px;margin-top:14px}
 .tip text{font:600 12px Inter,sans-serif}
+form{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+input{font:16px Inter,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--grid);border-radius:10px;min-height:44px;padding:0 12px;width:8.5em}
+input:focus-visible{outline:3px solid var(--walk);outline-offset:1px}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
   <header>
     <h1>Walking temperature</h1>
-    <span class="where">ZIP 75703 · Tyler, TX</span>
+    <span class="where" id="where">ZIP 75703</span>
   </header>
+  <form id="zipform" autocomplete="off">
+    <input id="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="ZIP code" aria-label="ZIP code">
+    <button type="submit">Go</button>
+    <button type="button" class="alt" id="home" hidden>Back to 75703</button>
+  </form>
   <div class="now">
     <div class="big" id="big">--<small>now</small></div>
     <div class="parts" id="parts">Loading forecast…</div>
@@ -65,14 +76,47 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
     <span id="stamp"></span>
     <button id="refresh" type="button">Refresh</button>
   </div>
-  <p class="foot">Forecast data: Open-Meteo.com. Tap or drag across the chart to read any hour.</p>
+  <p class="foot">Forecast data: Open-Meteo.com. ZIP lookup: Zippopotam.us. Tap or drag across the chart to read any hour.</p>
 </main>
 <script>
 {
-const LAT = 32.27, LON = -95.31; // ZIP 75703, Tyler TX
-const URL = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}` +
+const HOME = { zip: '75703', lat: 32.27, lon: -95.31, name: 'Tyler, TX' };
+let place = HOME;
+const forecastURL = p => `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}` +
   `&hourly=temperature_2m,dew_point_2m&current=temperature_2m,dew_point_2m` +
-  `&temperature_unit=fahrenheit&timezone=America%2FChicago&forecast_days=4`;
+  `&temperature_unit=fahrenheit&timezone=auto&forecast_days=4`;
+
+// Look up a US ZIP code: zippopotam.us first, Open-Meteo geocoding as a backup.
+async function lookupZip(zip) {
+  try {
+    const c = JSON.parse(localStorage.getItem('wt-zip-' + zip) || 'null');
+    if (c) return c;
+  } catch (e) {}
+  let found = null;
+  try {
+    const r = await fetch('https://api.zippopotam.us/us/' + zip);
+    if (r.ok) {
+      const j = await r.json(), pl = j.places && j.places[0];
+      if (pl) found = { zip, lat: +pl.latitude, lon: +pl.longitude, name: pl['place name'] + ', ' + pl['state abbreviation'] };
+    }
+  } catch (e) {}
+  if (!found) {
+    const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&countryCode=US&name=' + zip);
+    if (r.ok) {
+      const j = await r.json();
+      const g = (j.results || []).find(x => (x.postcodes || []).includes(zip)) || (j.results || [])[0];
+      if (g) found = { zip, lat: g.latitude, lon: g.longitude, name: g.name + (g.admin1 ? ', ' + g.admin1 : '') };
+    }
+  }
+  if (!found) throw new Error("couldn't find ZIP " + zip);
+  try { localStorage.setItem('wt-zip-' + zip, JSON.stringify(found)); } catch (e) {}
+  return found;
+}
+
+function showPlace() {
+  document.getElementById('where').textContent = 'ZIP ' + place.zip + ' · ' + place.name;
+  document.getElementById('home').hidden = place.zip === HOME.zip;
+}
 const HOURS = 72;
 const svg = document.getElementById('svg');
 let pts = [];
@@ -82,20 +126,14 @@ const parse = s => { const [d, t] = s.split('T'); const [y, m, dd] = d.split('-'
 const hourLabel = d => { const h = d.getHours(); return (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
 const dayName = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
-// Current local hour in Central time as "YYYY-MM-DDTHH:00"
-function centralHourKey() {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
-    .formatToParts(new Date()).map(x => [x.type, x.value]));
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:00`;
-}
-
 async function load() {
   document.getElementById('err').innerHTML = '';
   try {
-    const r = await fetch(URL);
+    showPlace();
+    const r = await fetch(forecastURL(place));
     if (!r.ok) throw new Error('Weather service answered ' + r.status);
     const j = await r.json();
-    const h = j.hourly, start = centralHourKey();
+    const h = j.hourly, start = (j.current && j.current.time ? j.current.time.slice(0, 13) : h.time[0].slice(0, 13)) + ':00';
     let i0 = h.time.findIndex(t => t >= start); if (i0 < 0) i0 = 0;
     pts = [];
     for (let i = i0; i < h.time.length && pts.length <= HOURS; i++) {
@@ -110,7 +148,6 @@ async function load() {
     renderDays();
     draw();
     document.getElementById('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    try { localStorage.setItem('wt-cache', JSON.stringify({ j, at: Date.now() })); } catch (e) {}
   } catch (e) {
     const box = document.getElementById('err');
     box.innerHTML = '<div class="err"></div>';
@@ -181,6 +218,18 @@ svg.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'm
 svg.addEventListener('pointerleave', () => draw());
 const ro = new ResizeObserver(() => draw()); ro.observe(svg);
 document.getElementById('refresh').addEventListener('click', load);
+document.getElementById('zipform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const inp = document.getElementById('zip'), zip = inp.value.trim();
+  const box = document.getElementById('err');
+  if (!/^\d{5}$/.test(zip)) { box.innerHTML = '<div class="err">Type a 5-digit ZIP code.</div>'; return; }
+  inp.blur();
+  if (zip === place.zip) return load();
+  document.getElementById('where').textContent = 'Looking up ' + zip + '…';
+  try { place = await lookupZip(zip); inp.value = ''; load(); }
+  catch (err) { showPlace(); box.innerHTML = '<div class="err"></div>'; box.firstChild.textContent = 'Sorry, ' + err.message + '. Check the number and try again.'; }
+});
+document.getElementById('home').addEventListener('click', () => { place = HOME; load(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 load();
 }

@@ -9,11 +9,11 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain for a US ZIP code, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain, with daylight hours shaded, for a US ZIP code, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--rain:#4f86ff;--grid:#2a4b60}
+:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--rain:#4f86ff;--sun:rgba(255,214,140,.13);--grid:#2a4b60}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;
   padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
@@ -65,6 +65,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
   <div class="chart">
     <svg id="svg" aria-label="Walking temperature chart, now through the next 3 days"></svg>
     <div class="legend">
+      <span><i style="background:rgba(255,214,140,.45);height:10px;width:14px"></i>Daylight</span>
       <span><i style="background:var(--walk)"></i>Walking temp (temp + dew point)</span>
       <span><i style="background:var(--temp)"></i>Temperature</span>
       <span><i style="background:var(--dew)"></i>Dew point</span>
@@ -84,7 +85,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
 const HOME = { zip: '75703', lat: 32.27, lon: -95.31, name: 'Tyler, TX' };
 let place = HOME;
 const forecastURL = p => `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}` +
-  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation&precipitation_unit=inch&current=temperature_2m,dew_point_2m` +
+  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation&precipitation_unit=inch&daily=sunrise,sunset&current=temperature_2m,dew_point_2m` +
   `&temperature_unit=fahrenheit&timezone=auto&forecast_days=4`;
 
 // Look up a US ZIP code: zippopotam.us first, Open-Meteo geocoding as a backup.
@@ -120,7 +121,7 @@ function showPlace() {
 }
 const HOURS = 72;
 const svg = document.getElementById('svg');
-let pts = [];
+let pts = [], suns = [];
 
 const pad = n => String(n).padStart(2, '0');
 const parse = s => { const [d, t] = s.split('T'); const [y, m, dd] = d.split('-').map(Number); const [h, mi] = t.split(':').map(Number); return new Date(y, m - 1, dd, h, mi); };
@@ -142,6 +143,8 @@ async function load() {
       if (t == null || d == null) continue;
       pts.push({ when: parse(h.time[i]), t, d, w: t + d, rp: (h.precipitation_probability || [])[i] ?? 0, ra: (h.precipitation || [])[i] ?? 0 });
     }
+    const dl = j.daily || {};
+    suns = (dl.sunrise || []).map((r, k) => r && dl.sunset[k] ? { up: parse(r), down: parse(dl.sunset[k]) } : null).filter(Boolean);
     const c = j.current || {};
     const ct = c.temperature_2m ?? pts[0].t, cd = c.dew_point_2m ?? pts[0].d;
     document.getElementById('big').innerHTML = Math.round(ct + cd) + '<small>now</small>';
@@ -163,6 +166,12 @@ function rainText(list) {
   return `Rain chance up to ${Math.round(top.rp)}% (${hourLabel(top.when)})` + (total >= 0.01 ? ` · ${total.toFixed(2)} in` : '');
 }
 
+function sunText(day) {
+  const s = suns.find(z => z.up.toDateString() === day.toDateString());
+  const f = d => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(' AM', 'a').replace(' PM', 'p');
+  return s ? `<div class="lo">Sunrise ${f(s.up)} · Sunset ${f(s.down)}</div>` : '';
+}
+
 function renderDays() {
   const by = new Map();
   for (const p of pts) {
@@ -175,7 +184,8 @@ function renderDays() {
     return `<div class="day"><h2>${dayName(list[0].when)}</h2>
       <div class="hi">${Math.round(hi.w)} <span class="lo">high at ${hourLabel(hi.when)}</span></div>
       <div class="lo">Low ${Math.round(lo.w)} at ${hourLabel(lo.when)}</div>
-      <div class="lo" style="color:var(--rain);filter:brightness(1.3)">${rainText(list)}</div></div>`;
+      <div class="lo" style="color:var(--rain);filter:brightness(1.3)">${rainText(list)}</div>
+      ${sunText(list[0].when)}</div>`;
   }).join('');
 }
 
@@ -191,6 +201,11 @@ function draw(hover) {
   const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
   const step = (hi - lo) > 120 ? 40 : (hi - lo) > 60 ? 20 : 10;
   let g = '';
+  // daylight bands behind everything
+  for (const s of suns) {
+    const a = Math.max(s.up.getTime(), t0), b = Math.min(s.down.getTime(), t1);
+    if (b > a) g += `<rect x="${x(a).toFixed(1)}" y="${T}" width="${(x(b) - x(a)).toFixed(1)}" height="${H - T - B}" fill="var(--sun)"/>`;
+  }
   for (let v = lo; v <= hi; v += step)
     g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" fill="var(--mute)" font-size="11">${v}°</text>`;
   // midnight separators + day labels, and 6-hour ticks

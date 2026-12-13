@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) feels-like temperature, chance of rain and wind, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, feels-like, wind chill, humidity, rain and wind, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) feels-like temperature, chance of rain and wind, with daylight hours shaded, for a US ZIP code or town name, plus a Gym walk button listing weekday 8 to 10 AM temperature, feels-like, wind chill, humidity, rain and wind, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -56,7 +56,11 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 .err{background:#5a1f1f;border-radius:12px;padding:12px 14px;margin-top:14px}
 .tip text{font:600 12px Inter,sans-serif}
 form{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-input{font:16px Inter,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--grid);border-radius:10px;min-height:44px;padding:0 12px;width:8.5em}
+input{font:16px Inter,sans-serif;background:var(--card);color:var(--ink);border:1px solid var(--grid);border-radius:10px;min-height:44px;padding:0 12px;width:11em;-webkit-appearance:none}
+.choices{display:flex;flex-direction:column;gap:6px;margin-top:10px;background:var(--card);border-radius:12px;padding:10px}
+.choices p{margin:0 0 2px;color:var(--mute);font-size:14px}
+.choices button{background:var(--bg);color:var(--ink);text-align:left;font-weight:400;border:1px solid var(--grid)}
+.choices button b{font-weight:600}
 input:focus-visible{outline:3px solid var(--walk);outline-offset:1px}
 button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
 [hidden]{display:none!important}
@@ -69,11 +73,12 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
     <span class="where" id="where">ZIP 75703</span>
   </header>
   <form id="zipform" autocomplete="off">
-    <input id="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="ZIP code" aria-label="ZIP code">
+    <input id="zip" type="search" enterkeyhint="search" autocapitalize="words" autocorrect="off" spellcheck="false" placeholder="ZIP or town" aria-label="ZIP code or town name">
     <button type="submit">Go</button>
     <button type="button" class="alt" id="home" hidden>Back to 75703</button>
     <button type="button" id="gymbtn" aria-expanded="false" aria-controls="gym">Gym walk</button>
   </form>
+  <div id="choices" class="choices" hidden></div>
   <section id="gym" hidden aria-label="Gym walk forecast">
     <header><h2>Gym walk · weekdays 8–10 AM</h2><button type="button" class="alt" id="gymclose">Close</button></header>
     <div class="gdays" id="gdays"></div>
@@ -101,7 +106,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
     <span id="stamp"></span>
     <button id="refresh" type="button">Refresh</button>
   </div>
-  <p class="foot">Forecast data: Open-Meteo.com. ZIP lookup: Zippopotam.us. Your location's ZIP: BigDataCloud. Tap or drag across the chart to read any hour.</p>
+  <p class="foot">Forecast and town search: Open-Meteo.com. ZIP lookup: Zippopotam.us. Your location's ZIP: BigDataCloud. Tap or drag across the chart to read any hour.</p>
 </main>
 <script>
 {
@@ -158,6 +163,42 @@ async function lookupZip(zip) {
   if (!found) throw new Error("couldn't find ZIP " + zip);
   try { localStorage.setItem('wt-zip-' + zip, JSON.stringify(found)); } catch (e) {}
   return found;
+}
+
+const STATES = { AL:'Alabama',AK:'Alaska',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming',PR:'Puerto Rico' };
+const abbrOf = name => Object.keys(STATES).find(k => STATES[k].toLowerCase() === String(name || '').toLowerCase()) || name || '';
+
+// Search US towns by name with Open-Meteo geocoding. "Tyler" or "Tyler, TX" / "Tyler Texas".
+async function searchTown(text) {
+  let town = text, st = '';
+  const stateKey = w => { w = (w || '').trim(); const k = w.length === 2 ? w.toUpperCase() : abbrOf(w); return STATES[k] ? k : ''; };
+  const ci = text.lastIndexOf(',');
+  if (ci > 0 && stateKey(text.slice(ci + 1))) { st = stateKey(text.slice(ci + 1)); town = text.slice(0, ci).trim(); }
+  else {
+    const w = text.split(' ');
+    for (const n of [2, 1]) if (!st && w.length > n && stateKey(w.slice(-n).join(' '))) { st = stateKey(w.slice(-n).join(' ')); town = w.slice(0, -n).join(' '); }
+  }
+  const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=20&language=en&countryCode=US&name=' + encodeURIComponent(town));
+  if (!r.ok) throw new Error('town search answered ' + r.status);
+  const j = await r.json();
+  let list = (j.results || []).filter(g => g.country_code === 'US' || !g.country_code)
+    .map(g => ({ zip: (g.postcodes || [])[0] || '', lat: g.latitude, lon: g.longitude, name: g.name + ', ' + abbrOf(g.admin1), county: g.admin2 || '', pop: g.population || 0 }));
+  if (st) list = list.filter(g => g.name.endsWith(', ' + st));
+  const seen = new Set();
+  list = list.filter(g => !seen.has(g.name) && seen.add(g.name));
+  return list.sort((a, b) => b.pop - a.pop).slice(0, 8);
+}
+
+function showChoices(list, text) {
+  const el = document.getElementById('choices');
+  el.innerHTML = '<p></p>' + list.map((g, i) => `<button type="button" data-i="${i}"><b></b> <span></span></button>`).join('');
+  el.querySelector('p').textContent = `More than one place is called "${text}". Pick one:`;
+  el.querySelectorAll('button').forEach((b, i) => {
+    b.querySelector('b').textContent = list[i].name;
+    b.querySelector('span').textContent = list[i].county ? '· ' + list[i].county : '';
+    b.addEventListener('click', () => { el.hidden = true; place = list[i]; picked = true; document.getElementById('zip').value = ''; load(); });
+  });
+  el.hidden = false;
 }
 
 function showPlace() {
@@ -360,20 +401,33 @@ const ro = new ResizeObserver(() => draw()); ro.observe(svg);
 document.getElementById('refresh').addEventListener('click', load);
 document.getElementById('zipform').addEventListener('submit', async e => {
   e.preventDefault();
-  const inp = document.getElementById('zip'), zip = inp.value.trim();
-  const box = document.getElementById('err');
-  if (!/^\d{5}$/.test(zip)) { box.innerHTML = '<div class="err">Type a 5-digit ZIP code.</div>'; return; }
+  const inp = document.getElementById('zip'), text = inp.value.trim().replace(/\s+/g, ' ');
+  const box = document.getElementById('err'), ch = document.getElementById('choices');
+  const fail = msg => { showPlace(); box.innerHTML = '<div class="err"></div>'; box.firstChild.textContent = msg; };
+  ch.hidden = true; box.innerHTML = '';
+  if (/^\d{5}$/.test(text)) {
+    inp.blur();
+    if (text === place.zip) return load();
+    document.getElementById('where').textContent = 'Looking up ' + text + '…';
+    try { place = await lookupZip(text); picked = true; inp.value = ''; load(); }
+    catch (err) { fail('Sorry, ' + err.message + '. Check the number and try again.'); }
+    return;
+  }
+  if (/^\d+$/.test(text) || text.length < 2) return fail('Type a 5-digit ZIP code or a town name, like Tyler or Tyler, TX.');
   inp.blur();
-  if (zip === place.zip) return load();
-  document.getElementById('where').textContent = 'Looking up ' + zip + '…';
-  try { place = await lookupZip(zip); picked = true; inp.value = ''; load(); }
-  catch (err) { showPlace(); box.innerHTML = '<div class="err"></div>'; box.firstChild.textContent = 'Sorry, ' + err.message + '. Check the number and try again.'; }
+  document.getElementById('where').textContent = 'Searching for ' + text + '…';
+  try {
+    const list = await searchTown(text);
+    if (!list.length) return fail(`Couldn't find a US town called "${text}". Check the spelling, or try adding the state, like Tyler, TX.`);
+    if (list.length === 1) { place = list[0]; picked = true; inp.value = ''; return load(); }
+    showPlace(); showChoices(list, text);
+  } catch (err) { fail("Sorry, the town search didn't work (" + err.message + '). Try again in a moment.'); }
 });
 const gym = document.getElementById('gym'), gymbtn = document.getElementById('gymbtn');
 const setGym = open => { gym.hidden = !open; gymbtn.setAttribute('aria-expanded', open); gymbtn.textContent = open ? 'Hide gym walk' : 'Gym walk'; if (open) gym.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 gymbtn.addEventListener('click', () => setGym(gym.hidden));
 document.getElementById('gymclose').addEventListener('click', () => setGym(false));
-document.getElementById('home').addEventListener('click', () => { picked = false; place = base(); load(); locate(); });
+document.getElementById('home').addEventListener('click', () => { document.getElementById('choices').hidden = true; picked = false; place = base(); load(); locate(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); locate(); } });
 load();
 locate();

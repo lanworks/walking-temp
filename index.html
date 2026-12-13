@@ -241,6 +241,13 @@ function rainText(list) {
 
 // NWS wind chill: only defined at 50°F or colder with wind over 3 mph
 const windChill = p => p.ws != null && p.t <= 50 && p.ws > 3 ? 35.74 + 0.6215 * p.t - 35.75 * p.ws ** 0.16 + 0.4275 * p.t * p.ws ** 0.16 : null;
+function feelText(list) {
+  const f = list.filter(p => p.fl != null);
+  if (!f.length) return '';
+  const lo = f.reduce((a, b) => b.fl < a.fl ? b : a), hi = f.reduce((a, b) => b.fl > a.fl ? b : a);
+  return `Feels like ${Math.round(lo.fl)}° (${hourLabel(lo.when)}) to ${Math.round(hi.fl)}° (${hourLabel(hi.when)})`;
+}
+
 function chillText(list) {
   const c = list.map(p => ({ p, wc: windChill(p) })).filter(z => z.wc != null);
   if (!c.length) return 'No wind chill';
@@ -267,6 +274,7 @@ function renderDays() {
       <div class="hi">${Math.round(hi.w)} <span class="lo">high at ${hourLabel(hi.when)}</span></div>
       <div class="lo">Low ${Math.round(lo.w)} at ${hourLabel(lo.when)}</div>
       <div class="lo" style="color:var(--rain);filter:brightness(1.3)">${rainText(list)}</div>
+      <div class="lo" style="color:var(--feel)">${feelText(list)}</div>
       <div class="lo" style="color:var(--wind)">${chillText(list)}</div>
       ${sunText(list[0].when)}</div>`;
   }).join('');

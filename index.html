@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, wind and rain, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, humidity, rain, wind and walking temperature, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -43,7 +43,9 @@ svg{display:block;width:100%;height:300px;touch-action:pan-y}
 .gday{background:var(--bg);border-radius:12px;padding:10px 12px}
 .gday h3{font:600 15px Inter,sans-serif;margin:0 0 4px}
 .gday table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
-.gday th:nth-child(4),.gday td:nth-child(4){width:30%}.gday th:nth-child(5),.gday td:nth-child(5){width:26%}
+.gday th:nth-child(1){width:19%}.gday th:nth-child(2),.gday th:nth-child(3){width:14%}.gday th:nth-child(4){width:19%}.gday th:nth-child(5){width:21%}
+.gday td{vertical-align:top}.gday small{display:block;font-size:12px;color:var(--mute)}
+.gday th:last-child,.gday td.w{text-align:right}
 .gday th{font-weight:400;color:var(--mute);text-align:left;font-size:12px;padding:2px 4px}
 .gday td{padding:5px 4px;border-top:1px solid var(--grid);white-space:nowrap}
 .gday td.w{color:var(--walk);font-weight:600}
@@ -75,7 +77,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
   <section id="gym" hidden aria-label="Gym walk forecast">
     <header><h2>Gym walk · weekdays 8–10 AM</h2><button type="button" class="alt" id="gymclose">Close</button></header>
     <div class="gdays" id="gdays"></div>
-    <p class="note">Walk = temperature + dew point. Wind in mph, with gusts. Rain = chance that hour, plus amount if any.</p>
+    <p class="note">Humid = relative humidity. Rain = chance that hour, plus amount if any. Wind in mph, with gusts. Walk = temperature + dew point.</p>
   </section>
   <div class="now">
     <div class="big" id="big">--<small>now</small></div>
@@ -104,7 +106,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
 const HOME = { zip: '75703', lat: 32.27, lon: -95.31, name: 'Tyler, TX' };
 let place = HOME;
 const forecastURL = p => `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lon}` +
-  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=mph&precipitation_unit=inch&daily=sunrise,sunset&current=temperature_2m,dew_point_2m` +
+  `&hourly=temperature_2m,dew_point_2m,precipitation_probability,precipitation,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,wind_direction_10m&wind_speed_unit=mph&precipitation_unit=inch&daily=sunrise,sunset&current=temperature_2m,dew_point_2m` +
   `&temperature_unit=fahrenheit&timezone=auto&forecast_days=8`;
 
 // Look up a US ZIP code: zippopotam.us first, Open-Meteo geocoding as a backup.
@@ -163,7 +165,7 @@ async function load() {
       const t = h.temperature_2m[i], d = h.dew_point_2m[i];
       if (t == null || d == null) continue;
       allPts.push({ key: h.time[i], when: parse(h.time[i]), t, d, w: t + d, rp: col('precipitation_probability')[i] ?? 0, ra: col('precipitation')[i] ?? 0,
-        ws: col('wind_speed_10m')[i], wg: col('wind_gusts_10m')[i], wd: col('wind_direction_10m')[i] });
+        rh: col('relative_humidity_2m')[i], ws: col('wind_speed_10m')[i], wg: col('wind_gusts_10m')[i], wd: col('wind_direction_10m')[i] });
     }
     pts = allPts.filter(p => p.key >= start).slice(0, HOURS + 1);
     const dl = j.daily || {};
@@ -197,10 +199,11 @@ function renderGym() {
   const days = [...by.values()].slice(0, 5);
   document.getElementById('gdays').innerHTML = days.length ? days.map(list => `<div class="gday">
     <h3>${list[0].when.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h3>
-    <table><thead><tr><th>Time</th><th>Temp</th><th>Walk</th><th>Wind</th><th>Rain</th></tr></thead><tbody>
-    ${list.map(p => `<tr><td>${hourLabel(p.when).replace('a', ' AM').replace('p', ' PM')}</td><td>${Math.round(p.t)}°</td><td class="w">${Math.round(p.w)}</td>
-      <td>${p.ws == null ? '–' : Math.round(p.ws) + ' ' + compass(p.wd) + (p.wg != null && p.wg - p.ws >= 5 ? ` <span style="color:var(--mute)">g${Math.round(p.wg)}</span>` : '')}</td>
-      <td class="r">${Math.round(p.rp)}%${p.ra >= 0.01 ? ' · ' + p.ra.toFixed(2) + '"' : ''}</td></tr>`).join('')}
+    <table><thead><tr><th>Time</th><th>Temp</th><th>Humid</th><th>Rain</th><th>Wind</th><th>Walk</th></tr></thead><tbody>
+    ${list.map(p => `<tr><td>${hourLabel(p.when).replace('a', 'am').replace('p', 'pm')}</td><td>${Math.round(p.t)}°</td><td>${p.rh == null ? '–' : Math.round(p.rh) + '%'}</td>
+      <td class="r">${Math.round(p.rp)}%${p.ra >= 0.01 ? '<small>' + p.ra.toFixed(2) + ' in</small>' : ''}</td>
+      <td>${p.ws == null ? '–' : Math.round(p.ws) + ' ' + compass(p.wd) + (p.wg != null && p.wg - p.ws >= 5 ? `<small>gust ${Math.round(p.wg)}</small>` : '')}</td>
+      <td class="w">${Math.round(p.w)}</td></tr>`).join('')}
     </tbody></table></div>`).join('') : '<p class="note">No weekday mornings in the forecast right now.</p>';
 }
 

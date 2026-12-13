@@ -9,11 +9,11 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) and chance of rain, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, humidity, rain, wind and walking temperature, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) chance of rain and wind, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, humidity, rain, wind and walking temperature, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--rain:#4f86ff;--sun:rgba(255,214,140,.13);--grid:#2a4b60}
+:root{--bg:#0f2a3a;--card:#16384c;--ink:#f3f7fa;--mute:#9db4c3;--walk:#ffb547;--temp:#ff7a6b;--dew:#5ec8e5;--rain:#4f86ff;--sun:rgba(255,214,140,.13);--grid:#2a4b60;--wind:#c3a6ff}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;
   padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
@@ -27,7 +27,7 @@ h1{font:600 20px/1.2 "Inter Tight",Inter,sans-serif;margin:0}
 .parts{color:var(--mute);font-size:15px;padding-bottom:8px}
 .parts b{color:var(--ink);font-weight:600}
 .chart{background:var(--card);border-radius:16px;padding:12px 8px 6px;margin-top:12px}
-svg{display:block;width:100%;height:300px;touch-action:pan-y}
+svg{display:block;width:100%;height:384px;touch-action:pan-y}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--mute);padding:4px 8px 6px}
 .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
 .days{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
@@ -91,6 +91,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
       <span><i style="background:var(--temp)"></i>Temperature</span>
       <span><i style="background:var(--dew)"></i>Dew point</span>
       <span><i style="background:var(--rain);height:10px;width:8px"></i>Chance of rain (0–100%)</span>
+      <span><i style="background:var(--wind)"></i>Wind mph (dotted = gusts, arrows = direction)</span>
     </div>
   </div>
   <div class="days" id="days"></div>
@@ -240,7 +241,8 @@ function renderDays() {
 function draw(hover) {
   if (!pts.length) return;
   const W = svg.clientWidth || 600, H = 300, L = 38, R = 10, T = 14, B = 34;
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  const WT = H + 6, WB = H + 76; // wind strip
+  svg.setAttribute('viewBox', `0 0 ${W} ${WB + 8}`);
   const all = pts.flatMap(p => [p.w, p.t, p.d]);
   let lo = Math.floor(Math.min(...all) / 10) * 10, hi = Math.ceil(Math.max(...all) / 10) * 10;
   if (hi === lo) hi += 10;
@@ -252,14 +254,14 @@ function draw(hover) {
   // daylight bands behind everything
   for (const s of suns) {
     const a = Math.max(s.up.getTime(), t0), b = Math.min(s.down.getTime(), t1);
-    if (b > a) g += `<rect x="${x(a).toFixed(1)}" y="${T}" width="${(x(b) - x(a)).toFixed(1)}" height="${H - T - B}" fill="var(--sun)"/>`;
+    if (b > a) g += `<rect x="${x(a).toFixed(1)}" y="${T}" width="${(x(b) - x(a)).toFixed(1)}" height="${H - T - B}" fill="var(--sun)"/><rect x="${x(a).toFixed(1)}" y="${WT}" width="${(x(b) - x(a)).toFixed(1)}" height="${WB - WT}" fill="var(--sun)"/>`;
   }
   for (let v = lo; v <= hi; v += step)
     g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" fill="var(--mute)" font-size="11">${v}°</text>`;
   // midnight separators + day labels, and 6-hour ticks
   for (const p of pts) {
     const h = p.when.getHours(), X = x(p.when.getTime());
-    if (h === 0) g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${H - B}" stroke="var(--mute)" stroke-dasharray="3 4" opacity=".6"/><text x="${X + 4}" y="${H - 6}" fill="var(--ink)" font-size="11" font-weight="600">${p.when.toLocaleDateString('en-US', { weekday: 'short' })}</text>`;
+    if (h === 0) g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${H - B}" stroke="var(--mute)" stroke-dasharray="3 4" opacity=".6"/><line x1="${X}" x2="${X}" y1="${WT}" y2="${WB}" stroke="var(--mute)" stroke-dasharray="3 4" opacity=".6"/>` + (X + 30 < W - R ? `<text x="${X + 4}" y="${H - 6}" fill="var(--ink)" font-size="11" font-weight="600">${p.when.toLocaleDateString('en-US', { weekday: 'short' })}</text>` : '');
     else if (h % 6 === 0 && W > 420) g += `<text x="${X}" y="${H - 20}" text-anchor="middle" fill="var(--mute)" font-size="10">${hourLabel(p.when)}</text>`;
   }
   const line = (k, col, wdt) => `<polyline fill="none" stroke="${col}" stroke-width="${wdt}" stroke-linejoin="round" points="${pts.map(p => x(p.when.getTime()).toFixed(1) + ',' + y(p[k]).toFixed(1)).join(' ')}"/>`;
@@ -268,15 +270,33 @@ function draw(hover) {
   g += pts.map(p => p.rp > 0 ? `<rect x="${(x(p.when.getTime()) - bwid / 2).toFixed(1)}" y="${(base - p.rp / 100 * zone).toFixed(1)}" width="${bwid.toFixed(1)}" height="${(p.rp / 100 * zone).toFixed(1)}" fill="var(--rain)" opacity=".55"/>` : '').join('');
   g += `<text x="${W - R}" y="${base - zone - 4}" text-anchor="end" fill="var(--rain)" font-size="10" style="filter:brightness(1.4)">100% rain</text><line x1="${L}" x2="${W - R}" y1="${base - zone}" y2="${base - zone}" stroke="var(--rain)" stroke-dasharray="2 4" opacity=".5"/>`;
   g += line('d', 'var(--dew)', 1.5) + line('t', 'var(--temp)', 1.5) + line('w', 'var(--walk)', 3.5);
+  // wind strip: speed area, gust dots, direction arrows (pointing the way the wind blows)
+  const wp = pts.filter(p => p.ws != null);
+  if (wp.length) {
+    const wmax = Math.max(15, Math.ceil(Math.max(...wp.map(p => Math.max(p.ws, p.wg ?? 0))) / 5) * 5);
+    const wy = v => WB - v / wmax * (WB - WT - 16);
+    const xy = (p, k) => x(p.when.getTime()).toFixed(1) + ',' + wy(p[k]).toFixed(1);
+    g += `<line x1="${L}" x2="${W - R}" y1="${WB}" y2="${WB}" stroke="var(--grid)"/><line x1="${L}" x2="${W - R}" y1="${wy(wmax)}" y2="${wy(wmax)}" stroke="var(--grid)" stroke-dasharray="2 4"/>
+      <text x="${L - 6}" y="${wy(wmax) + 4}" text-anchor="end" fill="var(--mute)" font-size="11">${wmax}</text><text x="${L - 6}" y="${WB}" text-anchor="end" fill="var(--mute)" font-size="10">mph</text>
+      <polygon fill="var(--wind)" opacity=".22" points="${x(wp[0].when.getTime())},${WB} ${wp.map(p => xy(p, 'ws')).join(' ')} ${x(wp[wp.length - 1].when.getTime())},${WB}"/>
+      <polyline fill="none" stroke="var(--wind)" stroke-width="2" points="${wp.map(p => xy(p, 'ws')).join(' ')}"/>`;
+    const gp = wp.filter(p => p.wg != null);
+    if (gp.length) g += `<polyline fill="none" stroke="var(--wind)" stroke-width="1.2" stroke-dasharray="1 3" opacity=".9" points="${gp.map(p => xy(p, 'wg')).join(' ')}"/>`;
+    const every = W > 600 ? 3 : 6;
+    for (const p of wp) if (p.wd != null && p.when.getHours() % every === 0)
+      g += `<path d="M0,-5 L3.5,3 L0,1 L-3.5,3 Z" fill="var(--ink)" opacity=".8" transform="translate(${x(p.when.getTime()).toFixed(1)},${WT + 7}) rotate(${(p.wd + 180) % 360})"/>`;
+  }
   // high point marker
   const top = pts.reduce((a, b) => b.w > a.w ? b : a);
   g += `<circle cx="${x(top.when.getTime())}" cy="${y(top.w)}" r="4" fill="var(--walk)"/>`;
   if (hover) {
     const X = x(hover.when.getTime()), Y = y(hover.w);
-    const label = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)}) · rain ${Math.round(hover.rp)}%` + (hover.ra >= 0.01 ? ` ${hover.ra.toFixed(2)}in` : '');
-    const bw = label.length * 6.6 + 16, bx = Math.min(Math.max(X - bw / 2, L), W - R - bw);
-    g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${H - B}" stroke="var(--ink)" opacity=".5"/><circle cx="${X}" cy="${Y}" r="5" fill="var(--walk)" stroke="var(--bg)" stroke-width="2"/>
-      <g class="tip"><rect x="${bx}" y="${T}" width="${bw}" height="22" rx="6" fill="var(--ink)"/><text x="${bx + 8}" y="${T + 15}" fill="var(--bg)">${label}</text></g>`;
+    const l1 = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · walk ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)})`;
+    const l2 = `rain ${Math.round(hover.rp)}%` + (hover.ra >= 0.01 ? ` ${hover.ra.toFixed(2)}in` : '') +
+      (hover.ws != null ? ` · wind ${Math.round(hover.ws)} ${compass(hover.wd)}` + (hover.wg != null && hover.wg - hover.ws >= 5 ? ` g${Math.round(hover.wg)}` : '') : '');
+    const bw = Math.min(Math.max(l1.length, l2.length) * 6.6 + 16, W - L - R), bx = Math.min(Math.max(X - bw / 2, L), W - R - bw);
+    g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${WB}" stroke="var(--ink)" opacity=".5"/><circle cx="${X}" cy="${Y}" r="5" fill="var(--walk)" stroke="var(--bg)" stroke-width="2"/>
+      <g class="tip"><rect x="${bx}" y="${T}" width="${bw}" height="38" rx="6" fill="var(--ink)"/><text x="${bx + 8}" y="${T + 15}" fill="var(--bg)">${l1}</text><text x="${bx + 8}" y="${T + 31}" fill="var(--bg)" font-weight="400">${l2}</text></g>`;
   }
   svg.innerHTML = g;
   svg._x = x; svg._L = L;

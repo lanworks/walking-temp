@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Walk Temp">
 <meta name="theme-color" content="#0f2a3a">
 <title>Walking temperature</title>
-<meta name="description" content="Walking temperature (temperature plus dew point) feels-like temperature, chance of rain and wind, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, feels-like, humidity, rain and wind, charted hour by hour from now through the next three days.">
+<meta name="description" content="Walking temperature (temperature plus dew point) feels-like temperature, chance of rain and wind, with daylight hours shaded, for a US ZIP code, plus a Gym walk button listing weekday 8 to 10 AM temperature, feels-like, wind chill, humidity, rain and wind, charted hour by hour from now through the next three days.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -42,8 +42,8 @@ svg{display:block;width:100%;height:384px;touch-action:pan-y}
 .gdays{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
 .gday{background:var(--bg);border-radius:12px;padding:10px 12px}
 .gday h3{font:600 15px Inter,sans-serif;margin:0 0 4px}
-.gday table{width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed}
-.gday th:nth-child(1){width:15%}.gday th:nth-child(2),.gday th:nth-child(3),.gday th:nth-child(4){width:15%}.gday th:nth-child(5){width:18%}
+.gday table{width:100%;border-collapse:collapse;font-size:13.5px;table-layout:fixed}
+.gday th:nth-child(1){width:14%}.gday th:nth-child(2),.gday th:nth-child(3),.gday th:nth-child(4){width:13%}.gday th:nth-child(5){width:14%}.gday th:nth-child(6){width:15%}
 .gday td{vertical-align:top}.gday small{display:block;font-size:12px;color:var(--mute)}
 
 .gday th{font-weight:400;color:var(--mute);text-align:left;font-size:12px;padding:2px 4px}
@@ -77,7 +77,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
   <section id="gym" hidden aria-label="Gym walk forecast">
     <header><h2>Gym walk · weekdays 8–10 AM</h2><button type="button" class="alt" id="gymclose">Close</button></header>
     <div class="gdays" id="gdays"></div>
-    <p class="note">Feels = feels-like temperature (wind chill or heat index). Humid = relative humidity. Rain = chance that hour, plus amount if any. Wind in mph, with gusts.</p>
+    <p class="note">Feels = feels-like temperature. Chill = wind chill (shown at 50° or colder with wind over 3 mph). Humid = relative humidity. Rain = chance that hour, plus amount if any. Wind in mph, with gusts.</p>
   </section>
   <div class="now">
     <div class="big" id="big">--<small>now</small></div>
@@ -201,8 +201,8 @@ function renderGym() {
   const days = [...by.values()].slice(0, 5);
   document.getElementById('gdays').innerHTML = days.length ? days.map(list => `<div class="gday">
     <h3>${list[0].when.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h3>
-    <table><thead><tr><th>Time</th><th>Temp</th><th>Feels</th><th>Humid</th><th>Rain</th><th>Wind</th></tr></thead><tbody>
-    ${list.map(p => `<tr><td>${hourLabel(p.when).replace('a', 'am').replace('p', 'pm')}</td><td>${Math.round(p.t)}°</td><td class="w">${p.fl == null ? '–' : Math.round(p.fl) + '°'}</td><td>${p.rh == null ? '–' : Math.round(p.rh) + '%'}</td>
+    <table><thead><tr><th>Time</th><th>Temp</th><th>Feels</th><th>Chill</th><th>Humid</th><th>Rain</th><th>Wind</th></tr></thead><tbody>
+    ${list.map(p => `<tr><td>${hourLabel(p.when).replace('a', 'am').replace('p', 'pm')}</td><td>${Math.round(p.t)}°</td><td class="w">${p.fl == null ? '–' : Math.round(p.fl) + '°'}</td><td style="color:var(--wind)">${windChill(p) == null ? '–' : Math.round(windChill(p)) + '°'}</td><td>${p.rh == null ? '–' : Math.round(p.rh) + '%'}</td>
       <td class="r">${Math.round(p.rp)}%${p.ra >= 0.01 ? '<small>' + p.ra.toFixed(2) + ' in</small>' : ''}</td>
       <td>${p.ws == null ? '–' : Math.round(p.ws) + ' ' + compass(p.wd) + (p.wg != null && p.wg - p.ws >= 5 ? `<small>gust ${Math.round(p.wg)}</small>` : '')}</td></tr>`).join('')}
     </tbody></table></div>`).join('') : '<p class="note">No weekday mornings in the forecast right now.</p>';

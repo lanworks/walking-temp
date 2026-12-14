@@ -92,7 +92,7 @@ button.alt{background:transparent;color:var(--ink);border:1px solid var(--grid)}
     <svg id="svg" aria-label="Walking temperature chart, now through the next 3 days"></svg>
     <div class="legend">
       <span><i style="background:rgba(255,214,140,.45);height:10px;width:14px"></i>Daylight</span>
-      <span><i style="background:var(--walk)"></i>Walking temp (temp + dew point)</span>
+      <span><i style="background:var(--walk)"></i>Walking temp, shown above 140 (temp + dew point)</span>
       <span><i style="background:var(--temp)"></i>Temperature</span>
       <span><i style="background:repeating-linear-gradient(90deg,var(--feel) 0 4px,transparent 4px 7px)"></i>Feels like</span>
       <span><i style="background:var(--dew)"></i>Dew point</span>
@@ -208,6 +208,8 @@ function showPlace() {
   home.textContent = here ? 'Back to my location' : 'Back to ' + HOME.zip;
 }
 const HOURS = 72;
+const WALK_MIN = 140; // walking temp is only shown when it is above this
+const showW = v => v > WALK_MIN;
 const svg = document.getElementById('svg');
 let pts = [], suns = [], allPts = [], nowKey = "";
 
@@ -239,8 +241,10 @@ async function load() {
     suns = (dl.sunrise || []).map((r, k) => r && dl.sunset[k] ? { up: parse(r), down: parse(dl.sunset[k]) } : null).filter(Boolean);
     const c = j.current || {};
     const ct = c.temperature_2m ?? pts[0].t, cd = c.dew_point_2m ?? pts[0].d;
-    document.getElementById('big').innerHTML = Math.round(ct + cd) + '<small>now</small>';
-    document.getElementById('parts').innerHTML = `<b>${Math.round(ct)}°</b> temperature + <b>${Math.round(cd)}°</b> dew point · feels like <b>${Math.round(c.apparent_temperature ?? pts[0].fl ?? ct)}°</b> · <b>${Math.round(pts[0].rp)}%</b> chance of rain this hour`;
+    const cw = ct + cd, big = document.getElementById('big');
+    big.style.color = showW(cw) ? '' : 'var(--temp)';
+    big.innerHTML = showW(cw) ? Math.round(cw) + '<small>walking now</small>' : Math.round(ct) + '°<small>now</small>';
+    document.getElementById('parts').innerHTML = (showW(cw) ? `<b>${Math.round(ct)}°</b> temperature + <b>${Math.round(cd)}°</b> dew point` : `Walking temp under ${WALK_MIN} · <b>${Math.round(cd)}°</b> dew point`) + ` · feels like <b>${Math.round(c.apparent_temperature ?? pts[0].fl ?? ct)}°</b> · <b>${Math.round(pts[0].rp)}%</b> chance of rain this hour`;
     renderDays();
     draw();
     renderGym();
@@ -310,10 +314,16 @@ function renderDays() {
     by.get(k).push(p);
   }
   document.getElementById('days').innerHTML = [...by.values()].map(list => {
-    const hi = list.reduce((a, b) => b.w > a.w ? b : a), lo = list.reduce((a, b) => b.w < a.w ? b : a);
+    const hi = list.reduce((a, b) => b.w > a.w ? b : a);
+    const th = list.reduce((a, b) => b.t > a.t ? b : a), tl = list.reduce((a, b) => b.t < a.t ? b : a);
+    const over = list.filter(p => showW(p.w)).length;
+    const top = showW(hi.w)
+      ? `<div class="hi">${Math.round(hi.w)} <span class="lo">walk high at ${hourLabel(hi.when)}</span></div>
+      <div class="lo">Above ${WALK_MIN} for ${over} hour${over === 1 ? '' : 's'} · temp ${Math.round(tl.t)}° to ${Math.round(th.t)}°</div>`
+      : `<div class="hi" style="color:var(--temp)">${Math.round(th.t)}° <span class="lo">high at ${hourLabel(th.when)}</span></div>
+      <div class="lo">Low ${Math.round(tl.t)}° at ${hourLabel(tl.when)} · walking temp under ${WALK_MIN}</div>`;
     return `<div class="day"><h2>${dayName(list[0].when)}</h2>
-      <div class="hi">${Math.round(hi.w)} <span class="lo">high at ${hourLabel(hi.when)}</span></div>
-      <div class="lo">Low ${Math.round(lo.w)} at ${hourLabel(lo.when)}</div>
+      ${top}
       <div class="lo" style="color:var(--rain);filter:brightness(1.3)">${rainText(list)}</div>
       <div class="lo" style="color:var(--feel)">${feelText(list)}</div>
       <div class="lo" style="color:var(--wind)">${chillText(list)}</div>
@@ -326,7 +336,8 @@ function draw(hover) {
   const W = svg.clientWidth || 600, H = 300, L = 38, R = 10, T = 14, B = 34;
   const WT = H + 6, WB = H + 76; // wind strip
   svg.setAttribute('viewBox', `0 0 ${W} ${WB + 8}`);
-  const all = pts.flatMap(p => p.fl == null ? [p.w, p.t, p.d] : [p.w, p.t, p.d, p.fl]);
+  const anyW = pts.some(p => showW(p.w));
+  const all = pts.flatMap(p => [p.t, p.d].concat(p.fl == null ? [] : [p.fl], showW(p.w) ? [p.w] : [])).concat(anyW ? [WALK_MIN] : []);
   let lo = Math.floor(Math.min(...all) / 10) * 10, hi = Math.ceil(Math.max(...all) / 10) * 10;
   if (hi === lo) hi += 10;
   const t0 = pts[0].when.getTime(), t1 = pts[pts.length - 1].when.getTime();
@@ -354,7 +365,15 @@ function draw(hover) {
   g += `<text x="${W - R}" y="${base - zone - 4}" text-anchor="end" fill="var(--rain)" font-size="10" style="filter:brightness(1.4)">100% rain</text><line x1="${L}" x2="${W - R}" y1="${base - zone}" y2="${base - zone}" stroke="var(--rain)" stroke-dasharray="2 4" opacity=".5"/>`;
   const fp = pts.filter(p => p.fl != null);
   if (fp.length) g += `<polyline fill="none" stroke="var(--feel)" stroke-width="1.5" stroke-dasharray="4 3" opacity=".85" points="${fp.map(p => x(p.when.getTime()).toFixed(1) + ',' + y(p.fl).toFixed(1)).join(' ')}"/>`;
-  g += line('d', 'var(--dew)', 1.5) + line('t', 'var(--temp)', 1.5) + line('w', 'var(--walk)', 3.5);
+  g += line('d', 'var(--dew)', 1.5) + line('t', 'var(--temp)', 1.5);
+  // walking temp: only the stretches above WALK_MIN, with a marker line at WALK_MIN
+  if (anyW) {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(WALK_MIN)}" y2="${y(WALK_MIN)}" stroke="var(--walk)" stroke-dasharray="5 4" opacity=".6"/><text x="${L + 4}" y="${y(WALK_MIN) - 4}" fill="var(--walk)" font-size="10">${WALK_MIN}</text>`;
+    let run = [];
+    const flush = () => { if (run.length) g += `<polyline fill="none" stroke="var(--walk)" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" points="${run.join(' ')}"/>`; run = []; };
+    for (const p of pts) { if (showW(p.w)) run.push(x(p.when.getTime()).toFixed(1) + ',' + y(p.w).toFixed(1)); else flush(); }
+    flush();
+  }
   // wind strip: speed area, gust dots, direction arrows (pointing the way the wind blows)
   const wp = pts.filter(p => p.ws != null);
   if (wp.length) {
@@ -373,14 +392,14 @@ function draw(hover) {
   }
   // high point marker
   const top = pts.reduce((a, b) => b.w > a.w ? b : a);
-  g += `<circle cx="${x(top.when.getTime())}" cy="${y(top.w)}" r="4" fill="var(--walk)"/>`;
+  if (showW(top.w)) g += `<circle cx="${x(top.when.getTime())}" cy="${y(top.w)}" r="4" fill="var(--walk)"/>`;
   if (hover) {
-    const X = x(hover.when.getTime()), Y = y(hover.w);
-    const l1 = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · walk ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)})` + (hover.fl != null ? ` · feels ${Math.round(hover.fl)}°` : '');
+    const hw = showW(hover.w), X = x(hover.when.getTime()), Y = y(hw ? hover.w : hover.t);
+    const l1 = `${dayName(hover.when).split(',')[0]} ${hourLabel(hover.when)} · ` + (hw ? `walk ${Math.round(hover.w)} (${Math.round(hover.t)}+${Math.round(hover.d)})` : `temp ${Math.round(hover.t)}°`) + (hover.fl != null ? ` · feels ${Math.round(hover.fl)}°` : '');
     const l2 = `rain ${Math.round(hover.rp)}%` + (hover.ra >= 0.01 ? ` ${hover.ra.toFixed(2)}in` : '') +
       (hover.ws != null ? ` · wind ${Math.round(hover.ws)} ${compass(hover.wd)}` + (hover.wg != null && hover.wg - hover.ws >= 5 ? ` g${Math.round(hover.wg)}` : '') : '');
     const bw = Math.min(Math.max(l1.length, l2.length) * 6.6 + 16, W - L - R), bx = Math.min(Math.max(X - bw / 2, L), W - R - bw);
-    g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${WB}" stroke="var(--ink)" opacity=".5"/><circle cx="${X}" cy="${Y}" r="5" fill="var(--walk)" stroke="var(--bg)" stroke-width="2"/>
+    g += `<line x1="${X}" x2="${X}" y1="${T}" y2="${WB}" stroke="var(--ink)" opacity=".5"/><circle cx="${X}" cy="${Y}" r="5" fill="${hw ? 'var(--walk)' : 'var(--temp)'}" stroke="var(--bg)" stroke-width="2"/>
       <g class="tip"><rect x="${bx}" y="${T}" width="${bw}" height="38" rx="6" fill="var(--ink)"/><text x="${bx + 8}" y="${T + 15}" fill="var(--bg)">${l1}</text><text x="${bx + 8}" y="${T + 31}" fill="var(--bg)" font-weight="400">${l2}</text></g>`;
   }
   svg.innerHTML = g;
